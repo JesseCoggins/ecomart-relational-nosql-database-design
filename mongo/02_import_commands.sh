@@ -1,15 +1,47 @@
 #!/usr/bin/env bash
+# Initial load only. Run from the repository root with one writer.
+set -euo pipefail
 
-# Run these commands from the repo root or adjust the paths as needed.
+for file in data/cosmetics.json data/groceries.json; do
+  if [[ ! -s "$file" ]]; then
+    echo "Missing or empty file: $file" >&2
+    exit 1
+  fi
+done
 
-mongoimport \
-  --db ecomart \
-  --collection cosmetics \
-  --file "data/cosmetics.json" \
-  --jsonArray
-
-mongoimport \
-  --db ecomart \
-  --collection groceries \
-  --file "data/groceries.json" \
-  --jsonArray
+mongosh --quiet --norc --eval '
+  // Parse both files first. A malformed second file must not leave a partial first load.
+  const fs = require("fs");
+  const present = x => typeof x === "string" && x.trim() !== "";
+  function validate(name, count, valid) {
+    const rows = JSON.parse(fs.readFileSync("data/" + name + ".json", "utf8"));
+    if (!Array.isArray(rows) || rows.length !== count ||
+        !rows.every(row => row && row._id === undefined && valid(row))) {
+      throw Error("Unexpected " + name + " file. Check the supplied rows and required fields.");
+    }
+  }
+  validate("cosmetics", 1472, row =>
+    present(row.Name) && present(row.Brand) && present(row.Ingredients) &&
+    Number.isFinite(row.Rank) && [0, 1].includes(row.Combination));
+  validate("groceries", 38765, row =>
+    Number.isInteger(row.Member_number) && present(row.Date) && present(row.itemDescription));
+  const retail = db.getSiblingDB("ecomart");
+  for (const name of ["cosmetics", "groceries"]) {
+    if (!retail.getCollectionNames().includes(name)) {
+      throw Error("Create both collections with 01_create_collections.js first.");
+    }
+    if (retail.getCollection(name).findOne({}, {_id: 1}) !== null) {
+      throw Error("Initial load requires two empty collections. Existing data left intact.");
+    }
+  }'
+for collection in cosmetics groceries; do
+  mongoimport --db ecomart --collection "$collection" \
+    --file "data/$collection.json" --jsonArray --stopOnError
+done
+mongosh --quiet --norc --eval '
+  const retail = db.getSiblingDB("ecomart");
+  const counts = {cosmetics: retail.cosmetics.countDocuments(), groceries: retail.groceries.countDocuments()};
+  printjson(counts);
+  if (counts.cosmetics !== 1472 || counts.groceries !== 38765) {
+    throw Error("Counts differ from the supplied snapshot. Inspect this database before any further import.");
+  }'
