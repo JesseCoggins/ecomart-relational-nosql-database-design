@@ -57,7 +57,7 @@ psql -v ON_ERROR_STOP=1 --single-transaction -d ecomart -f sql/03_load_from_stag
 psql -d ecomart -c "SELECT count(*) FROM orders"
 ~~~
 
-The load checks for 100,000 distinct order IDs, rejects blank categories and compares the source totals with the amounts calculated from units, prices and costs. For a different fixture, pass `-v expected_rows=N` to the load command with the expected positive count.
+The load uses PostgreSQL 17 with psql in this reproduction. It checks the CSV header and field order, trims surrounding whitespace from category names, rejects shipment dates before order dates and checks amounts before rounding. Seven country names have trailing spaces in the supplied file. Trimming them keeps all 185 country names and the same report totals. The load checks for 100,000 distinct order IDs, rejects blank categories and compares the source totals with the amounts calculated from units, prices and costs. For a different fixture, pass `-v expected_rows=N` to the load command with the expected positive count.
 
 For optional reports, run the following on a new database after loading. Repeat the first query script after creating the indexes to compare results. The views apply the same reporting dates.
 
@@ -68,7 +68,7 @@ psql -v ON_ERROR_STOP=1 -d ecomart -f sql/06_optimization_examples.sql
 psql -v ON_ERROR_STOP=1 -d ecomart -f sql/07_views.sql
 ~~~
 
-For MongoDB, create the collections in the separate MongoDB database also named `ecomart`, then import both JSON arrays. The two databases are independent. Use a local test instance with no other writers. Before the first write, the MongoDB script parses both arrays, checks record counts and required query fields, and requires two empty collections. The two imports are separate. If an import fails partway through, inspect the failure and retry in a fresh database.
+For MongoDB, create the collections in the separate MongoDB database also named `ecomart`, then import both JSON arrays. The two databases are independent. Use a local test instance with no other writers. Before the first write, the MongoDB script parses both arrays, checks record counts, required query fields, calendar dates in DD-MM-YYYY format and the observed 0 to 5 rating range, and requires two empty collections. The two imports are separate. If an import fails partway through, inspect the failure and retry in a fresh database.
 
 ~~~sh
 mongosh --file mongo/01_create_collections.js

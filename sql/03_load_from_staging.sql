@@ -3,26 +3,44 @@
 -- The source CSV has month/day/year dates, including 10/23/2014.
 SET LOCAL DateStyle TO 'ISO, MDY';
 
--- Raw-load staging table
-CREATE TABLE StagingTable (
-    Region VARCHAR(100),
-    Country VARCHAR(100),
-    ItemType VARCHAR(100),
-    SalesChannel VARCHAR(50),
-    OrderPriority VARCHAR(10),
-    OrderDate DATE,
-    OrderID INT PRIMARY KEY NOT NULL,
-    ShipDate DATE,
-    UnitsSold INT,
-    UnitPrice NUMERIC(10, 2),
-    UnitCost NUMERIC(10, 2),
-    TotalRevenue NUMERIC(15, 2),
-    TotalCost NUMERIC(15, 2),
-    TotalProfit NUMERIC(15, 2)
+-- Match the exact course header. Leave amounts unrounded for validation.
+CREATE TEMP TABLE sales_input (
+    "Region" TEXT NOT NULL,
+    "Country" TEXT NOT NULL,
+    "Item Type" TEXT NOT NULL,
+    "Sales Channel" TEXT NOT NULL,
+    "Order Priority" TEXT NOT NULL,
+    "Order Date" DATE NOT NULL,
+    "Order ID" INTEGER PRIMARY KEY NOT NULL,
+    "Ship Date" DATE NOT NULL,
+    "Units Sold" INTEGER NOT NULL,
+    "Unit Price" NUMERIC NOT NULL,
+    "Unit Cost" NUMERIC NOT NULL,
+    "Total Revenue" NUMERIC NOT NULL,
+    "Total Cost" NUMERIC NOT NULL,
+    "Total Profit" NUMERIC NOT NULL
 );
+\copy sales_input FROM 'data/Sales_Records.csv' WITH (FORMAT csv, HEADER MATCH)
 
--- Run this script from the repository root so the relative path below resolves correctly.
-\copy public.stagingtable FROM 'data/Sales_Records.csv' WITH (FORMAT csv, HEADER true)
+-- The supplied file has seven country names with trailing spaces.
+CREATE TEMP TABLE StagingTable AS
+SELECT
+    regexp_replace("Region", '^[[:space:]]+|[[:space:]]+$', '', 'g') AS Region,
+    regexp_replace("Country", '^[[:space:]]+|[[:space:]]+$', '', 'g') AS Country,
+    regexp_replace("Item Type", '^[[:space:]]+|[[:space:]]+$', '', 'g') AS ItemType,
+    regexp_replace("Sales Channel", '^[[:space:]]+|[[:space:]]+$', '', 'g') AS SalesChannel,
+    regexp_replace("Order Priority", '^[[:space:]]+|[[:space:]]+$', '', 'g') AS OrderPriority,
+    "Order Date" AS OrderDate,
+    "Order ID" AS OrderID,
+    "Ship Date" AS ShipDate,
+    "Units Sold" AS UnitsSold,
+    "Unit Price" AS UnitPrice,
+    "Unit Cost" AS UnitCost,
+    "Total Revenue" AS TotalRevenue,
+    "Total Cost" AS TotalCost,
+    "Total Profit" AS TotalProfit
+FROM sales_input;
+DROP TABLE sales_input;
 
 -- The distributed file contains 100,000 orders. Set expected_rows explicitly
 -- when using a different-sized fixture. The primary key rejects duplicate IDs.
@@ -59,6 +77,19 @@ BEGIN
            OR NULLIF(BTRIM(OrderPriority), '') IS NULL
     ) THEN
         RAISE EXCEPTION 'Missing or blank sales category';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM StagingTable
+        WHERE NOT isfinite(OrderDate) OR NOT isfinite(ShipDate) OR ShipDate < OrderDate
+    ) THEN
+        RAISE EXCEPTION 'Invalid order date or shipment date';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM StagingTable
+        CROSS JOIN LATERAL (VALUES (UnitPrice), (UnitCost), (TotalRevenue), (TotalCost), (TotalProfit)) AS amounts(v)
+        WHERE v::text IN ('NaN','Infinity','-Infinity') OR v <> round(v, 2)
+    ) THEN
+        RAISE EXCEPTION 'Sales amounts must be finite and exact to the cent';
     END IF;
     IF EXISTS (
         SELECT 1 FROM StagingTable

@@ -13,6 +13,13 @@ mongosh --quiet --norc --eval '
   // Parse both files first. A malformed second file must not leave a partial first load.
   const fs = require("fs");
   const present = x => typeof x === "string" && x.trim() !== "";
+  function validDate(text) {
+    if (!present(text) || !/^[0-9]{2}-[0-9]{2}-[0-9]{4}$/.test(text)) return false;
+    const [day, month, year] = text.split("-").map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day;
+  }
   function validate(name, count, valid) {
     const rows = JSON.parse(fs.readFileSync("data/" + name + ".json", "utf8"));
     if (!Array.isArray(rows) || rows.length !== count ||
@@ -22,9 +29,9 @@ mongosh --quiet --norc --eval '
   }
   validate("cosmetics", 1472, row =>
     present(row.Name) && present(row.Brand) && present(row.Ingredients) &&
-    Number.isFinite(row.Rank) && [0, 1].includes(row.Combination));
+    Number.isFinite(row.Rank) && row.Rank >= 0 && row.Rank <= 5 && [0, 1].includes(row.Combination));
   validate("groceries", 38765, row =>
-    Number.isInteger(row.Member_number) && present(row.Date) && present(row.itemDescription));
+    Number.isInteger(row.Member_number) && validDate(row.Date) && present(row.itemDescription));
   const retail = db.getSiblingDB("ecomart");
   for (const name of ["cosmetics", "groceries"]) {
     if (!retail.getCollectionNames().includes(name)) {
